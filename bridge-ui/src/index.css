@@ -78,6 +78,36 @@ a:hover {
   font-size: 0.95rem;
 }
 
+.app-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  justify-content: center;
+}
+
+.app-tabs button {
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-weight: 600;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+.app-tabs button:hover {
+  background: rgba(139, 92, 246, 0.08);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.app-tabs button.active {
+  background: rgba(139, 92, 246, 0.15);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .bridge-card {
   width: 100%;
   background: var(--card);
@@ -242,6 +272,40 @@ a:hover {
   color: var(--muted);
 }
 
+.arrow.arrow-swap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 12px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  transition: color 0.2s, transform 0.15s;
+}
+
+.arrow.arrow-swap .arrow-bidirectional {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 1.25rem;
+  font-weight: 700;
+  transition: border-color 0.2s, color 0.2s, background 0.2s, transform 0.15s;
+}
+
+.arrow.arrow-swap:hover .arrow-bidirectional {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(139, 92, 246, 0.12);
+  transform: scale(1.08);
+}
+
 .amount-display {
   margin-top: 8px;
   font-size: 1.25rem;
@@ -350,4 +414,49 @@ a:hover {
 
 .footer a {
   color: var(--accent);
+}
+
+.faucet-amount-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.admin-address {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+}
+
+.admin-address-code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  background: var(--card);
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  word-break: break-all;
+  color: var(--text);
+}
+
+.copy-admin-btn {
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
+.copy-admin-btn:hover {
+  background: rgba(139, 92, 246, 0.15);
+  color: var(--accent);
+  border-color: var(--accent);
 }

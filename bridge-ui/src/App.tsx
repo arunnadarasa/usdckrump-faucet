@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { BrowserProvider, JsonRpcProvider, Contract, formatUnits, parseUnits, zeroPadValue } from 'ethers';
 import { BASE_SEPOLIA, STORY_AENEID, CONTRACTS, USDC_DECIMALS, STREETKODE_LINK } from './config';
 import { ERC20_ABI, BRIDGE_VAULT_ABI, BRIDGE_RECEIVER_ABI, USDCKRUMP_OFT_ABI } from './abis';
+import Faucet from './Faucet';
 
+type AppTab = 'bridge' | 'faucet';
 type BridgeType = 'custom' | 'layerzero';
 type Direction = 'usdc-to-usdck' | 'usdck-to-usdc';
 
@@ -13,6 +15,7 @@ declare global {
 }
 
 function App() {
+  const [appTab, setAppTab] = useState<AppTab>('bridge');
   const [bridgeType, setBridgeType] = useState<BridgeType>('custom');
   const [account, setAccount] = useState<string | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
@@ -100,88 +103,27 @@ function App() {
       return;
     }
     try {
-      if (bridgeType === 'custom') {
-        if (direction === 'usdc-to-usdck' && chainId === BASE_SEPOLIA.chainId) {
-          const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, baseProvider);
-          const raw = await usdc.balanceOf(account);
-          setBalance(formatUnits(raw, USDC_DECIMALS));
-        } else if (direction === 'usdck-to-usdc' && chainId === STORY_AENEID.chainId) {
-          const usdck = new Contract(CONTRACTS.storyAeneid.bridgeUsdc, ERC20_ABI, storyProvider);
-          const raw = await usdck.balanceOf(account);
-          setBalance(formatUnits(raw, USDC_DECIMALS));
-        } else {
-          setBalance('0');
-        }
+      // Base → Story: Circle USDC on Base. Story → Base: USDC Krump on Story
+      if (direction === 'usdc-to-usdck' && chainId === BASE_SEPOLIA.chainId) {
+        const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, baseProvider);
+        const raw = await usdc.balanceOf(account);
+        setBalance(formatUnits(raw, USDC_DECIMALS));
+      } else if (direction === 'usdck-to-usdc' && chainId === STORY_AENEID.chainId) {
+        const oft = new Contract(CONTRACTS.storyAeneid.usdcKrumpOft, ERC20_ABI, storyProvider);
+        const raw = await oft.balanceOf(account);
+        setBalance(formatUnits(raw, USDC_DECIMALS));
       } else {
-        // LayerZero OFT - OAppProxyOFT wraps USDC, so check USDC balance
-        if (chainId === BASE_SEPOLIA.chainId) {
-          // On Base Sepolia, OAppProxyOFT wraps standard USDC
-          const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, baseProvider);
-          const raw = await usdc.balanceOf(account);
-          setBalance(formatUnits(raw, USDC_DECIMALS));
-        } else if (chainId === STORY_AENEID.chainId) {
-          // On Story Aeneid, OAppProxyOFT wraps wrapped USDC
-          const wrappedUsdc = new Contract(CONTRACTS.storyAeneid.wrappedUsdc, ERC20_ABI, storyProvider);
-          const raw = await wrappedUsdc.balanceOf(account);
-          setBalance(formatUnits(raw, USDC_DECIMALS));
-        } else {
-          setBalance('0');
-        }
+        setBalance('0');
       }
     } catch {
       setBalance('0');
     }
-  }, [account, chainId, direction, bridgeType]);
+  }, [account, chainId, direction]);
 
-  // Fetch LayerZero fee when amount changes
+  // Story → Base uses lockBack (relayer releases Circle USDC); no LZ fee.
   useEffect(() => {
-    if (bridgeType === 'layerzero' && account && amount && parseFloat(amount) > 0) {
-      const fetchFee = async () => {
-        try {
-          const recipient = useCustomRecipient && customRecipient.trim() ? customRecipient.trim() : account;
-          const recipientBytes32 = zeroPadValue(recipient, 32);
-          const amountWei = parseUnits(amount, USDC_DECIMALS);
-          
-          if (direction === 'usdc-to-usdck' && chainId === BASE_SEPOLIA.chainId) {
-            // Base → Story
-            const oft = new Contract(CONTRACTS.baseSepolia.oappProxyOft, USDCKRUMP_OFT_ABI, baseProvider);
-            const sendParam = {
-              dstEid: STORY_AENEID.layerZeroEid, // Story Aeneid EID
-              to: recipientBytes32,
-              amountLD: amountWei,
-              minAmountLD: amountWei,
-              extraOptions: '0x',
-              composeMsg: '0x',
-              oftCmd: '0x',
-            };
-            const [nativeFee] = await oft.quoteSend(sendParam, false);
-            setLzFee(formatUnits(nativeFee, 18));
-          } else if (direction === 'usdck-to-usdc' && chainId === STORY_AENEID.chainId) {
-            // Story → Base
-            const oft = new Contract(CONTRACTS.storyAeneid.oappProxyOft, USDCKRUMP_OFT_ABI, storyProvider);
-            const sendParam = {
-              dstEid: BASE_SEPOLIA.layerZeroEid, // Base Sepolia EID (40245, not chain ID)
-              to: recipientBytes32,
-              amountLD: amountWei,
-              minAmountLD: amountWei,
-              extraOptions: '0x',
-              composeMsg: '0x',
-              oftCmd: '0x',
-            };
-            const [nativeFee] = await oft.quoteSend(sendParam, false);
-            setLzFee(formatUnits(nativeFee, 18));
-          } else {
-            setLzFee(null);
-          }
-        } catch {
-          setLzFee(null);
-        }
-      };
-      fetchFee();
-    } else {
-      setLzFee(null);
-    }
-  }, [bridgeType, account, chainId, direction, amount, useCustomRecipient, customRecipient]);
+    setLzFee(null);
+  }, [direction]);
 
   useEffect(() => {
     if (!window.ethereum) return;
@@ -206,10 +148,7 @@ function App() {
 
   const recipient = useCustomRecipient && customRecipient.trim() ? customRecipient.trim() : account ?? '';
   
-  // Required chain ID based on bridge type and direction
-  const requiredChainId = bridgeType === 'layerzero'
-    ? (direction === 'usdc-to-usdck' ? BASE_SEPOLIA.chainId : STORY_AENEID.chainId)
-    : (direction === 'usdc-to-usdck' ? BASE_SEPOLIA.chainId : STORY_AENEID.chainId);
+  const requiredChainId = direction === 'usdc-to-usdck' ? BASE_SEPOLIA.chainId : STORY_AENEID.chainId;
   
   const isWrongChain = chainId != null && chainId !== requiredChainId;
   const blockExplorer = chainId === BASE_SEPOLIA.chainId ? BASE_SEPOLIA.blockExplorer : STORY_AENEID.blockExplorer;
@@ -251,106 +190,34 @@ function App() {
     try {
       const signer = await walletProvider.getSigner();
 
-      if (bridgeType === 'custom') {
-        // Custom bridge logic
-        if (direction === 'usdc-to-usdck') {
-          const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, signer);
-          const vault = new Contract(CONTRACTS.baseSepolia.bridgeVault, BRIDGE_VAULT_ABI, signer);
-          const allowance = await usdc.allowance(account, CONTRACTS.baseSepolia.bridgeVault);
-          if (allowance < amountWei) {
-            setStatus('approving');
-            const approveTx = await usdc.approve(CONTRACTS.baseSepolia.bridgeVault, amountWei);
-            await approveTx.wait();
-          }
-          setStatus('locking');
-          const lockTx = await vault.lock(amountWei, recipient);
-          await lockTx.wait();
-          setTxHash(lockTx.hash);
-        } else {
-          const usdck = new Contract(CONTRACTS.storyAeneid.bridgeUsdc, ERC20_ABI, signer);
-          const receiver = new Contract(CONTRACTS.storyAeneid.bridgeReceiver, BRIDGE_RECEIVER_ABI, signer);
-          const allowance = await usdck.allowance(account, CONTRACTS.storyAeneid.bridgeReceiver);
-          if (allowance < amountWei) {
-            setStatus('approving');
-            const approveTx = await usdck.approve(CONTRACTS.storyAeneid.bridgeReceiver, amountWei);
-            await approveTx.wait();
-          }
-          setStatus('locking');
-          const lockTx = await receiver.lockBack(amountWei, recipient);
-          await lockTx.wait();
-          setTxHash(lockTx.hash);
+      if (direction === 'usdc-to-usdck') {
+        // Base → Story: Circle USDC on Base → USDC Krump on Story (vault lock; relayer mints on Story)
+        const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, signer);
+        const vault = new Contract(CONTRACTS.baseSepolia.bridgeVault, BRIDGE_VAULT_ABI, signer);
+        const allowance = await usdc.allowance(account, CONTRACTS.baseSepolia.bridgeVault);
+        if (allowance < amountWei) {
+          setStatus('approving');
+          const approveTx = await usdc.approve(CONTRACTS.baseSepolia.bridgeVault, amountWei);
+          await approveTx.wait();
         }
+        setStatus('locking');
+        const lockTx = await vault.lock(amountWei, recipient);
+        await lockTx.wait();
+        setTxHash(lockTx.hash);
       } else {
-        // LayerZero OFT logic - using OAppProxyOFT (wraps standard USDC)
-        const recipientBytes32 = zeroPadValue(recipient, 32);
-        
-        if (direction === 'usdc-to-usdck') {
-          // Base → Story
-          // First approve USDC to OAppProxyOFT if needed
-          const usdc = new Contract(CONTRACTS.baseSepolia.usdc, ERC20_ABI, signer);
-          const oft = new Contract(CONTRACTS.baseSepolia.oappProxyOft, USDCKRUMP_OFT_ABI, signer);
-          
-          const allowance = await usdc.allowance(account, CONTRACTS.baseSepolia.oappProxyOft);
-          if (allowance < amountWei) {
-            setStatus('approving');
-            const approveTx = await usdc.approve(CONTRACTS.baseSepolia.oappProxyOft, amountWei);
-            await approveTx.wait();
-          }
-          
-          const sendParam = {
-            dstEid: STORY_AENEID.layerZeroEid, // Story Aeneid EID
-            to: recipientBytes32,
-            amountLD: amountWei,
-            minAmountLD: amountWei,
-            extraOptions: '0x',
-            composeMsg: '0x',
-            oftCmd: '0x',
-          };
-
-          const [nativeFee] = await oft.quoteSend(sendParam, false);
-          const fee = {
-            nativeFee,
-            lzTokenFee: 0n,
-          };
-
-          setStatus('sending');
-          const sendTx = await oft.send(sendParam, fee, account, { value: nativeFee });
-          await sendTx.wait();
-          setTxHash(sendTx.hash);
-        } else {
-          // Story → Base
-          // First approve wrapped USDC to OAppProxyOFT if needed
-          const wrappedUsdc = new Contract(CONTRACTS.storyAeneid.wrappedUsdc, ERC20_ABI, signer);
-          const oft = new Contract(CONTRACTS.storyAeneid.oappProxyOft, USDCKRUMP_OFT_ABI, signer);
-          
-          const allowance = await wrappedUsdc.allowance(account, CONTRACTS.storyAeneid.oappProxyOft);
-          if (allowance < amountWei) {
-            setStatus('approving');
-            const approveTx = await wrappedUsdc.approve(CONTRACTS.storyAeneid.oappProxyOft, amountWei);
-            await approveTx.wait();
-          }
-          
-          const sendParam = {
-            dstEid: BASE_SEPOLIA.layerZeroEid, // Base Sepolia EID (40245, not chain ID)
-            to: recipientBytes32,
-            amountLD: amountWei,
-            minAmountLD: amountWei,
-            extraOptions: '0x',
-            composeMsg: '0x',
-            oftCmd: '0x',
-          };
-
-          const [nativeFee] = await oft.quoteSend(sendParam, false);
-          const fee = {
-            nativeFee,
-            lzTokenFee: 0n,
-          };
-
-          setStatus('sending');
-          const sendTx = await oft.send(sendParam, fee, account, { value: nativeFee });
-          await sendTx.wait();
-          setTxHash(sendTx.hash);
+        // Story → Base: USDC Krump on Story → Circle USDC on Base (lockBack; relayer releases)
+        const usdcKrump = new Contract(CONTRACTS.storyAeneid.usdcKrumpOft, ERC20_ABI, signer);
+        const receiver = new Contract(CONTRACTS.storyAeneid.usdcKrumpReceiver, BRIDGE_RECEIVER_ABI, signer);
+        const allowance = await usdcKrump.allowance(account, CONTRACTS.storyAeneid.usdcKrumpReceiver);
+        if (allowance < amountWei) {
+          setStatus('approving');
+          const approveTx = await usdcKrump.approve(CONTRACTS.storyAeneid.usdcKrumpReceiver, amountWei);
+          await approveTx.wait();
         }
+        setStatus('locking');
+        const lockTx = await receiver.lockBack(amountWei, recipient);
+        await lockTx.wait();
+        setTxHash(lockTx.hash);
       }
 
       setStatus('success');
@@ -364,18 +231,36 @@ function App() {
 
   const setMax = () => setAmount(balance);
 
-  const canBridge = account && !isWrongChain && amount && recipient && parseFloat(amount) > 0 && parseFloat(amount) <= parseFloat(balance) && 
-    (bridgeType === 'custom' || (bridgeType === 'layerzero' && lzFee !== null));
+  const canBridge = account && !isWrongChain && amount && recipient && parseFloat(amount) > 0 && parseFloat(amount) <= parseFloat(balance);
+
+  if (appTab === 'faucet') {
+    return <Faucet onGoToBridge={() => setAppTab('bridge')} />;
+  }
 
   return (
     <div className="app">
       <header className="header">
+        <div className="app-tabs">
+          <button
+            type="button"
+            className={appTab === 'bridge' ? 'active' : ''}
+            onClick={() => setAppTab('bridge')}
+          >
+            Bridge
+          </button>
+          <button
+            type="button"
+            onClick={() => setAppTab('faucet')}
+          >
+            Faucet
+          </button>
+        </div>
         <h1>USDC Bridge</h1>
         <p className="subtitle">Standard USDC ↔ USDC.k · Base Sepolia ↔ Story Aeneid</p>
       </header>
 
       <main className="bridge-card">
-        <div className="bridge-type-tabs">
+        <div className="bridge-type-tabs" style={{ display: 'none' }}>
           <button
             type="button"
             className={bridgeType === 'custom' ? 'active' : ''}
@@ -392,35 +277,14 @@ function App() {
           </button>
         </div>
 
-        <div className="direction-tabs">
-          <button
-            type="button"
-            className={direction === 'usdc-to-usdck' ? 'active' : ''}
-            onClick={() => { setDirection('usdc-to-usdck'); setAmount(''); setErrorMessage(null); }}
-          >
-            {bridgeType === 'custom' ? 'USDC → USDC.k' : 'Base → Story'}
-          </button>
-          <button
-            type="button"
-            className={direction === 'usdck-to-usdc' ? 'active' : ''}
-            onClick={() => { setDirection('usdck-to-usdc'); setAmount(''); setErrorMessage(null); }}
-          >
-            {bridgeType === 'custom' ? 'USDC.k → USDC' : 'Story → Base'}
-          </button>
-        </div>
-
         <div className="from-card card">
           <span className="label">From</span>
           <div className="row chain-token">
             <span className="chain">
-              {bridgeType === 'layerzero'
-                ? (direction === 'usdc-to-usdck' ? BASE_SEPOLIA.name : STORY_AENEID.name)
-                : (direction === 'usdc-to-usdck' ? BASE_SEPOLIA.name : STORY_AENEID.name)}
+              {direction === 'usdc-to-usdck' ? BASE_SEPOLIA.name : STORY_AENEID.name}
             </span>
             <span className="token">
-              {bridgeType === 'layerzero'
-                ? (direction === 'usdc-to-usdck' ? 'USDC' : 'USDC Krump (USDC.k)')
-                : (direction === 'usdc-to-usdck' ? 'USDC' : 'USDC Krump (USDC.k)')}
+              {direction === 'usdc-to-usdck' ? 'USDC (Circle)' : 'USDC Krump (USDC.k)'}
             </span>
           </div>
           <div className="row input-row">
@@ -439,28 +303,27 @@ function App() {
           <div className="row balance">Balance: {account ? balance : '—'}</div>
         </div>
 
-        <div className="arrow">↓</div>
+        <button
+          type="button"
+          className="arrow arrow-swap"
+          onClick={() => { setDirection(d => d === 'usdc-to-usdck' ? 'usdck-to-usdc' : 'usdc-to-usdck'); setAmount(''); setErrorMessage(null); }}
+          title="Swap direction"
+          aria-label="Swap transfer direction"
+        >
+          <span className="arrow-bidirectional">↕</span>
+        </button>
 
         <div className="to-card card">
           <span className="label">To</span>
           <div className="row chain-token">
             <span className="chain">
-              {bridgeType === 'layerzero'
-                ? (direction === 'usdc-to-usdck' ? STORY_AENEID.name : BASE_SEPOLIA.name)
-                : (direction === 'usdc-to-usdck' ? STORY_AENEID.name : BASE_SEPOLIA.name)}
+              {direction === 'usdc-to-usdck' ? STORY_AENEID.name : BASE_SEPOLIA.name}
             </span>
             <span className="token">
-              {bridgeType === 'layerzero'
-                ? (direction === 'usdc-to-usdck' ? 'USDC Krump (USDC.k)' : 'USDC')
-                : (direction === 'usdc-to-usdck' ? 'USDC Krump (USDC.k)' : 'USDC')}
+              {direction === 'usdc-to-usdck' ? 'USDC Krump (USDC.k)' : 'USDC (Circle)'}
             </span>
           </div>
           <div className="row amount-display">{amount || '0.0'}</div>
-          {bridgeType === 'layerzero' && lzFee && (
-            <div className="row fee-display" style={{ marginTop: '8px', fontSize: '0.85rem', color: 'var(--muted)' }}>
-              LayerZero Fee: ~{parseFloat(lzFee).toFixed(6)} {chainId === BASE_SEPOLIA.chainId ? 'ETH' : 'IP'}
-            </div>
-          )}
           <div className="recipient-section">
             <label className="checkbox-label">
               <input
@@ -519,13 +382,9 @@ function App() {
             </a>
             <br />
             <small>
-              {bridgeType === 'layerzero'
-                ? direction === 'usdc-to-usdck'
-                  ? 'Funds will arrive on Story Aeneid as USDC.k via LayerZero (~1–2 min).'
-                  : 'Funds will arrive on Base Sepolia as USDC via LayerZero (~1–2 min).'
-                : direction === 'usdc-to-usdck'
-                ? 'Funds will arrive on Story Aeneid as USDC.k after the relayer fulfills (~1–2 min).'
-                : 'Funds will arrive on Base Sepolia as USDC after the relayer releases (~1–2 min).'}
+              {direction === 'usdc-to-usdck'
+                ? 'Funds will arrive on Story Aeneid as USDC Krump after the relayer fulfills (~1–2 min).'
+                : 'Funds will arrive on Base Sepolia as USDC (Circle) after the relayer releases (~1–2 min).'}
             </small>
           </p>
         )}

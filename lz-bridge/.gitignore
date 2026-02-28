@@ -1,5 +1,6 @@
 node_modules/
 .env
+.relayer-fulfilled.json
 deployments/*.json
 !deployments/.gitkeep
 coverage/
