@@ -1,3 +1,7 @@
+# usdckrump-faucet
+
+Faucet for USDC Krump — plus bridge UI and LayerZero/custom bridge tooling.
+
 # USDC Krump (USDC.k) – LayerZero Bridge & EVVM
 
 USDC for Krump dancers on EVVM Story: two-way bridge (USDC ↔ USDC.k) between Base Sepolia and Story Aeneid, with x402 and EVVM 1140 for OpenClaw agent payments.
